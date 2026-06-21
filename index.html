@@ -1,0 +1,1687 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>arXiv LLM</title>
+    <!-- pdf.js library for extracting text and rendering PDFs -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+    <style>
+        /* arXiv Style Variables and Reset */
+        :root {
+            --arxiv-red: #b31b1b;
+            --bg-light: #f9f9f9;
+            --border-color: #cccccc;
+            --text-main: #333333;
+            --text-muted: #666666;
+            --font-sans: Arial, Helvetica, sans-serif;
+            --font-serif: "Times New Roman", Times, serif;
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            font-family: var(--font-sans);
+            color: var(--text-main);
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            background-color: #ffffff;
+        }
+
+        /* Header / Navbar */
+        header {
+            background-color: var(--arxiv-red);
+            color: white;
+            padding: 10px 20px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+            z-index: 10;
+        }
+
+        .brand {
+            font-family: var(--font-serif);
+            font-size: 24px;
+            font-weight: bold;
+            letter-spacing: 0.5px;
+        }
+
+        .api-setup {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .api-input {
+            padding: 6px 10px;
+            border: 1px solid #fff;
+            border-radius: 4px;
+            width: 250px;
+            font-size: 14px;
+            outline: none;
+            background: rgba(255, 255, 255, 0.9);
+        }
+
+        .indicator {
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+            background-color: #888; /* Default disconnected */
+            border: 2px solid white;
+            transition: background-color 0.3s;
+        }
+
+        .indicator.connected {
+            background-color: #4CAF50; /* Green */
+        }
+
+        /* Main Layout */
+        .layout {
+            display: flex;
+            flex: 1;
+            height: calc(100vh - 50px);
+        }
+
+        /* Left Sidebar: Documents */
+        .left-sidebar {
+            width: 250px;
+            flex-shrink: 0; /* Prevents sidebar from shrinking when PDF loads */
+            background-color: var(--bg-light);
+            border-right: 1px solid var(--border-color);
+            display: flex;
+            flex-direction: column;
+        }
+
+        .sidebar-header {
+            padding: 15px;
+            border-bottom: 1px solid var(--border-color);
+            font-weight: bold;
+            font-size: 14px;
+            text-transform: uppercase;
+            color: var(--arxiv-red);
+        }
+
+        .upload-area {
+            padding: 15px;
+            text-align: center;
+        }
+
+        .upload-btn {
+            background-color: var(--arxiv-red);
+            color: white;
+            border: none;
+            padding: 8px 15px;
+            cursor: pointer;
+            border-radius: 3px;
+            font-size: 13px;
+            font-weight: bold;
+            width: 100%;
+        }
+
+        .upload-btn:hover {
+            background-color: #8e1515;
+        }
+
+        #file-input {
+            display: none;
+        }
+
+        .doc-list {
+            flex: 1;
+            overflow-y: auto;
+            list-style: none;
+        }
+
+        .doc-item {
+            padding: 12px 15px;
+            border-bottom: 1px solid var(--border-color);
+            cursor: pointer;
+            font-size: 13px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            transition: background-color 0.2s;
+        }
+
+        .doc-item:hover {
+            background-color: #e9e9e9;
+        }
+
+        .doc-item.active {
+            background-color: #fff;
+            border-left: 4px solid var(--arxiv-red);
+            font-weight: bold;
+        }
+
+        .doc-info {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .doc-icon {
+            color: var(--arxiv-red);
+            font-size: 16px;
+        }
+
+        .delete-btn {
+            background: none;
+            border: none;
+            color: #aaa;
+            font-size: 16px;
+            cursor: pointer;
+            padding: 0 4px;
+        }
+
+        .delete-btn:hover {
+            color: var(--arxiv-red);
+        }
+
+        /* Center: Document Viewer */
+        .center-viewer {
+            flex: 1;
+            min-width: 0; /* Critical fix: lets center viewer shrink below natural PDF canvas size */
+            display: flex;
+            flex-direction: column;
+            background-color: #525659; /* Standard PDF reader dark gray background */
+            position: relative;
+        }
+
+        /* PDF Viewer Toolbar */
+        .viewer-toolbar {
+            background-color: #323639;
+            color: #ffffff;
+            padding: 8px 15px;
+            display: none; /* Shown only when a PDF is active */
+            justify-content: space-between;
+            align-items: center;
+            border-bottom: 1px solid #202224;
+            font-size: 13px;
+            z-index: 5;
+        }
+
+        .zoom-controls, .action-controls {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .zoom-controls button, .action-controls button {
+            background-color: #4c5053;
+            color: white;
+            border: none;
+            padding: 6px 10px;
+            border-radius: 3px;
+            cursor: pointer;
+            font-size: 12px;
+            font-weight: bold;
+            transition: background-color 0.2s;
+        }
+
+        .zoom-controls button:hover, .action-controls button:hover {
+            background-color: #5a5e61;
+        }
+
+        .action-controls button.accent-btn {
+            background-color: var(--arxiv-red);
+        }
+
+        .action-controls button.accent-btn:hover {
+            background-color: #921313;
+        }
+
+        .zoom-controls span {
+            min-width: 45px;
+            text-align: center;
+            font-family: monospace;
+            font-size: 12px;
+        }
+
+        /* Custom Responsive Canvas PDF Container */
+        .pdf-canvas-container {
+            flex: 1;
+            overflow-y: auto;
+            overflow-x: hidden; /* Prevents horizontal layout spill */
+            display: none;
+            flex-direction: column;
+            align-items: center;
+            padding: 20px;
+            gap: 20px;
+            width: 100%;
+        }
+
+        .pdf-page-wrapper {
+            background-color: #ffffff;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+            display: inline-block;
+            max-width: 100%;
+        }
+
+        .pdf-page-wrapper canvas {
+            display: block;
+            max-width: 100%;
+            height: auto !important;
+        }
+
+        .empty-viewer {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            color: #ffffff;
+            font-family: var(--font-serif);
+            font-size: 18px;
+            text-align: center;
+            padding: 20px;
+        }
+
+        /* Right Sidebar: Chatbot */
+        .right-sidebar {
+            width: 350px;
+            flex-shrink: 0; /* Prevents chatbot panel from being squished or hidden */
+            background-color: #ffffff;
+            border-left: 1px solid var(--border-color);
+            display: flex;
+            flex-direction: column;
+        }
+
+        .chat-header {
+            padding: 15px;
+            border-bottom: 1px solid var(--border-color);
+            font-weight: bold;
+            font-size: 14px;
+            color: var(--arxiv-red);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .clear-chat {
+            font-size: 11px;
+            color: var(--text-muted);
+            cursor: pointer;
+            text-decoration: underline;
+        }
+
+        .chat-history {
+            flex: 1;
+            padding: 15px;
+            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+            background-color: var(--bg-light);
+        }
+
+        .message {
+            max-width: 90%;
+            padding: 10px 12px;
+            border-radius: 6px;
+            font-size: 14px;
+            line-height: 1.4;
+        }
+
+        .message.user {
+            background-color: var(--arxiv-red);
+            color: white;
+            align-self: flex-end;
+            border-bottom-right-radius: 0;
+        }
+
+        .message.bot {
+            background-color: white;
+            border: 1px solid var(--border-color);
+            color: var(--text-main);
+            align-self: flex-start;
+            border-bottom-left-radius: 0;
+        }
+
+        .message.system {
+            background-color: transparent;
+            color: var(--text-muted);
+            align-self: center;
+            font-style: italic;
+            font-size: 12px;
+            text-align: center;
+        }
+
+        .chat-input-area {
+            padding: 15px;
+            border-top: 1px solid var(--border-color);
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+
+        #chat-input {
+            width: 100%;
+            height: 80px;
+            padding: 10px;
+            border: 1px solid var(--border-color);
+            border-radius: 4px;
+            resize: none;
+            font-family: inherit;
+            font-size: 14px;
+        }
+
+        #chat-input:focus {
+            outline: none;
+            border-color: var(--arxiv-red);
+        }
+
+        .send-btn {
+            background-color: var(--arxiv-red);
+            color: white;
+            border: none;
+            padding: 10px;
+            cursor: pointer;
+            border-radius: 4px;
+            font-weight: bold;
+            align-self: flex-end;
+        }
+
+        .send-btn:hover {
+            background-color: #8e1515;
+        }
+
+        .send-btn:disabled {
+            background-color: #cccccc;
+            cursor: not-allowed;
+        }
+
+        /* Modals and Overlays */
+        .overlay {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            background-color: rgba(0,0,0,0.85);
+            z-index: 100;
+            display: none;
+            justify-content: center;
+            align-items: center;
+        }
+
+        .overlay-content {
+            background-color: #ffffff;
+            border-radius: 8px;
+            width: 90%;
+            height: 85%;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            position: relative;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+        }
+
+        .overlay-header {
+            padding: 15px 20px;
+            background-color: var(--bg-light);
+            border-bottom: 1px solid var(--border-color);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .overlay-header h3 {
+            font-family: var(--font-serif);
+            color: var(--arxiv-red);
+            font-size: 18px;
+        }
+
+        .close-overlay-btn {
+            background: none;
+            border: none;
+            font-size: 24px;
+            cursor: pointer;
+            color: var(--text-muted);
+        }
+
+        .close-overlay-btn:hover {
+            color: var(--arxiv-red);
+        }
+
+        /* Mind Map Styling */
+        .mindmap-body {
+            flex: 1;
+            position: relative;
+            background-color: #f0f2f5;
+            overflow: hidden;
+        }
+
+        #mindmap-canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+            cursor: grab;
+        }
+
+        #mindmap-canvas:active {
+            cursor: grabbing;
+        }
+
+        .mindmap-instructions {
+            position: absolute;
+            bottom: 15px;
+            left: 15px;
+            background-color: rgba(255, 255, 255, 0.9);
+            padding: 8px 12px;
+            border-radius: 4px;
+            border: 1px solid var(--border-color);
+            font-size: 11px;
+            color: var(--text-muted);
+            pointer-events: none;
+        }
+
+        /* Presentation Slide Styling */
+        .presentation-body {
+            flex: 1;
+            background-color: #111;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            padding: 40px;
+            position: relative;
+        }
+
+        .slide-card {
+            background-color: #ffffff;
+            width: 100%;
+            max-width: 800px;
+            aspect-ratio: 16/10;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.4);
+            border-radius: 4px;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            animation: fadeIn 0.3s ease-out;
+        }
+
+        .slide-header {
+            background-color: var(--arxiv-red);
+            color: #ffffff;
+            padding: 20px 30px;
+            font-family: var(--font-serif);
+            font-size: 24px;
+            font-weight: bold;
+            border-bottom: 2px solid #921313;
+        }
+
+        .slide-content {
+            flex: 1;
+            padding: 30px 40px;
+            font-family: var(--font-sans);
+            font-size: 18px;
+            line-height: 1.6;
+            color: var(--text-main);
+            overflow-y: auto;
+        }
+
+        .slide-content ul {
+            margin-left: 20px;
+            margin-top: 10px;
+        }
+
+        .slide-content li {
+            margin-bottom: 15px;
+        }
+
+        .slide-footer {
+            padding: 15px 30px;
+            background-color: var(--bg-light);
+            border-top: 1px solid var(--border-color);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-size: 13px;
+            color: var(--text-muted);
+        }
+
+        .slide-controls {
+            display: flex;
+            gap: 10px;
+        }
+
+        .slide-btn {
+            background-color: #4c5053;
+            color: white;
+            border: none;
+            padding: 6px 14px;
+            border-radius: 3px;
+            cursor: pointer;
+            font-weight: bold;
+        }
+
+        .slide-btn:hover {
+            background-color: #5a5e61;
+        }
+
+        .slide-btn:disabled {
+            background-color: #e0e0e0;
+            color: #aaa;
+            cursor: not-allowed;
+        }
+
+        /* Loading / Progress Indicator Overlay */
+        .loader-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background-color: rgba(255,255,255,0.9);
+            display: none;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 10;
+        }
+
+        .spinner {
+            border: 4px solid rgba(0, 0, 0, 0.1);
+            width: 50px;
+            height: 50px;
+            border-radius: 50%;
+            border-left-color: var(--arxiv-red);
+            animation: spin 1s linear infinite;
+            margin-bottom: 15px;
+        }
+
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(10deg); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        /* Markdown styling for bot messages */
+        .message.bot p { margin-bottom: 8px; }
+        .message.bot p:last-child { margin-bottom: 0; }
+        .message.bot strong { font-weight: bold; }
+        .message.bot code { background: #f0f0f0; padding: 2px 4px; border-radius: 3px; font-family: monospace; }
+        .message.bot pre { background: #f0f0f0; padding: 8px; border-radius: 4px; overflow-x: auto; margin-bottom: 8px; }
+
+    </style>
+</head>
+<body>
+
+    <header>
+        <div class="brand">arXiv LLM</div>
+        <div class="api-setup">
+            <input type="password" id="api-key-input" class="api-input" placeholder="Enter Gemini API Key here...">
+            <div id="connection-indicator" class="indicator" title="Red: Disconnected, Green: Connected"></div>
+        </div>
+    </header>
+
+    <div class="layout">
+        <!-- Left Sidebar -->
+        <aside class="left-sidebar">
+            <div class="sidebar-header">Documents</div>
+            <div class="upload-area">
+                <input type="file" id="file-input" accept="application/pdf" multiple>
+                <button class="upload-btn" onclick="document.getElementById('file-input').click()">+ Upload Papers (PDF)</button>
+            </div>
+            <ul class="doc-list" id="doc-list">
+                <!-- Document items will appear here -->
+            </ul>
+        </aside>
+
+        <!-- Center Viewer -->
+        <main class="center-viewer">
+            <!-- Toolbar for scale adjust and generation actions -->
+            <div id="viewer-toolbar" class="viewer-toolbar">
+                <span id="viewer-doc-title" style="font-weight: bold; max-width: 30%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">Document Viewer</span>
+                
+                <div class="zoom-controls">
+                    <button onclick="zoomOut()" title="Zoom Out">−</button>
+                    <span id="zoom-percent">100%</span>
+                    <button onclick="zoomIn()" title="Zoom In">+</button>
+                    <button onclick="fitWidth()" title="Fit to Available Width">Fit Width</button>
+                </div>
+
+                <div class="action-controls">
+                    <button class="accent-btn" onclick="openMindMapModal()" title="Generate Interactive Mind Map">💡 Mind Map</button>
+                    <button class="accent-btn" onclick="openPresentationModal()" title="Generate Slide Presentation">📋 Presentation</button>
+                </div>
+            </div>
+
+            <div id="empty-viewer" class="empty-viewer">
+                <div>Select or upload a PDF to view it here.</div>
+            </div>
+            <!-- Custom scrollable element rendering pages directly on canvas -->
+            <div id="pdf-viewer-container" class="pdf-canvas-container"></div>
+        </main>
+
+        <!-- Right Sidebar -->
+        <aside class="right-sidebar">
+            <div class="chat-header">
+                <span>Research Assistant</span>
+                <span class="clear-chat" onclick="clearChat()">Clear Chat</span>
+            </div>
+            <div class="chat-history" id="chat-history">
+                <div class="message system">Upload papers and ask questions. Ensure you have provided your Gemini API Key.</div>
+            </div>
+            <div class="chat-input-area">
+                <textarea id="chat-input" placeholder="Ask about the uploaded papers... (e.g. 'Summarize the methodology of the active paper')"></textarea>
+                <button id="send-btn" class="send-btn">Send Message</button>
+            </div>
+        </aside>
+    </div>
+
+    <!-- Mind Map Modal Overlay -->
+    <div id="mindmap-modal" class="overlay">
+        <div class="overlay-content">
+            <div class="overlay-header">
+                <h3 id="mindmap-title">Interactive Mind Map Summary</h3>
+                <button class="close-overlay-btn" onclick="closeOverlay('mindmap-modal')">&times;</button>
+            </div>
+            <div class="mindmap-body">
+                <div id="mindmap-loader" class="loader-overlay">
+                    <div class="spinner"></div>
+                    <div style="font-weight: bold; color: var(--text-main);">Synthesizing mind map nodes...</div>
+                    <div style="font-size: 12px; color: var(--text-muted); margin-top: 5px;">This may take a few seconds as we structure your research paper.</div>
+                </div>
+                <canvas id="mindmap-canvas"></canvas>
+                <div class="mindmap-instructions">
+                    💡 Click nodes to collapse/expand branch. Drag to pan. Scroll to zoom.
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Presentation Modal Overlay -->
+    <div id="presentation-modal" class="overlay">
+        <div class="overlay-content" style="background-color: #111;">
+            <div class="overlay-header" style="background-color: #222; border-bottom: 1px solid #333; color: white;">
+                <h3 id="presentation-title" style="color: white;">Slide Deck Generator</h3>
+                <button class="close-overlay-btn" style="color: white;" onclick="closeOverlay('presentation-modal')">&times;</button>
+            </div>
+            <div class="presentation-body">
+                <div id="presentation-loader" class="loader-overlay" style="background-color: rgba(17,17,17,0.9); color: white;">
+                    <div class="spinner"></div>
+                    <div style="font-weight: bold;">Generating academic slide deck...</div>
+                    <div style="font-size: 12px; color: #aaa; margin-top: 5px;">Summarizing key methodology, objectives, and findings.</div>
+                </div>
+                
+                <div id="slide-card-element" class="slide-card" style="display: none;">
+                    <div id="current-slide-header" class="slide-header">Introduction</div>
+                    <div id="current-slide-content" class="slide-content">
+                        <ul>
+                            <li>Loading...</li>
+                        </ul>
+                    </div>
+                    <div class="slide-footer">
+                        <span id="slide-number">Slide 1 of 5</span>
+                        <div class="slide-controls">
+                            <button id="prev-slide-btn" class="slide-btn" onclick="prevSlide()">← Previous</button>
+                            <button id="next-slide-btn" class="slide-btn" onclick="nextSlide()">Next →</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Setup PDF.js worker
+        pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+        // State Management
+        let apiKey = '';
+        let documents = []; // Array of { id, name, file, textContent }
+        let activeDocId = null;
+        let chatHistory = []; // Context array for Gemini
+        let currentScale = 1.0;
+        let currentPdf = null; // Store current PDF.js document
+
+        // Mind Map State variables
+        let mindmapData = null;
+        let mindmapTree = null; // Calculated tree coordinates
+        let mmCanvas = document.getElementById('mindmap-canvas');
+        let mmCtx = mmCanvas.getContext('2d');
+        let mmZoom = 1.0;
+        let mmPanX = 0;
+        let mmPanY = 0;
+        let mmDragNode = null;
+        let mmIsPanning = false;
+        let mmLastMouseX = 0;
+        let mmLastMouseY = 0;
+
+        // Presentation State variables
+        let presentationSlides = [];
+        let currentSlideIndex = 0;
+
+        // DOM Elements
+        const apiKeyInput = document.getElementById('api-key-input');
+        const indicator = document.getElementById('connection-indicator');
+        const fileInput = document.getElementById('file-input');
+        const docList = document.getElementById('doc-list');
+        const pdfViewerContainer = document.getElementById('pdf-viewer-container');
+        const emptyViewer = document.getElementById('empty-viewer');
+        const viewerToolbar = document.getElementById('viewer-toolbar');
+        const viewerDocTitle = document.getElementById('viewer-doc-title');
+        const zoomPercent = document.getElementById('zoom-percent');
+        const chatHistoryEl = document.getElementById('chat-history');
+        const chatInput = document.getElementById('chat-input');
+        const sendBtn = document.getElementById('send-btn');
+
+        // --- API Key Logic ---
+        apiKeyInput.addEventListener('input', (e) => {
+            apiKey = e.target.value.trim();
+            if (apiKey.length > 10) {
+                indicator.classList.add('connected');
+            } else {
+                indicator.classList.remove('connected');
+            }
+        });
+
+        // --- Document Upload & Processing Logic ---
+        fileInput.addEventListener('change', async (e) => {
+            const files = e.target.files;
+            if (!files.length) return;
+
+            for (let file of files) {
+                if (file.type !== 'application/pdf') continue;
+
+                const docId = 'doc_' + Math.random().toString(36).substr(2, 9);
+
+                const docObj = {
+                    id: docId,
+                    name: file.name,
+                    file: file,
+                    textContent: 'Extracting text...'
+                };
+
+                documents.push(docObj);
+                renderDocumentList();
+                
+                if (documents.length === 1 || activeDocId === null) {
+                    setActiveDocument(docId);
+                }
+
+                // Extract text and prepare background info
+                extractTextFromPDF(file, docObj);
+            }
+            
+            fileInput.value = '';
+        });
+
+        async function extractTextFromPDF(file, docObj) {
+            try {
+                const arrayBuffer = await file.arrayBuffer();
+                const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+                let fullText = '';
+                
+                for (let i = 1; i <= pdf.numPages; i++) {
+                    const page = await pdf.getPage(i);
+                    const textContent = await page.getTextContent();
+                    const pageText = textContent.items.map(item => item.str).join(' ');
+                    fullText += `--- Page ${i} ---\n${pageText}\n\n`;
+                }
+                
+                docObj.textContent = fullText;
+                console.log(`Successfully extracted ${pdf.numPages} pages from ${file.name}`);
+            } catch (error) {
+                console.error("Error extracting PDF text:", error);
+                docObj.textContent = "Error extracting text from this PDF.";
+            }
+        }
+
+        function renderDocumentList() {
+            docList.innerHTML = '';
+            documents.forEach(doc => {
+                const li = document.createElement('li');
+                li.className = `doc-item ${doc.id === activeDocId ? 'active' : ''}`;
+                
+                const docInfo = document.createElement('div');
+                docInfo.className = 'doc-info';
+                docInfo.onclick = () => setActiveDocument(doc.id);
+                docInfo.innerHTML = `
+                    <span class="doc-icon">📄</span>
+                    <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${doc.name}</span>
+                `;
+
+                const deleteBtn = document.createElement('button');
+                deleteBtn.className = 'delete-btn';
+                deleteBtn.innerHTML = '×';
+                deleteBtn.title = 'Remove paper';
+                deleteBtn.onclick = (e) => {
+                    e.stopPropagation();
+                    removeDocument(doc.id);
+                };
+
+                li.appendChild(docInfo);
+                li.appendChild(deleteBtn);
+                docList.appendChild(li);
+            });
+        }
+
+        function removeDocument(id) {
+            documents = documents.filter(d => d.id !== id);
+            
+            if (activeDocId === id) {
+                if (documents.length > 0) {
+                    setActiveDocument(documents[0].id);
+                } else {
+                    activeDocId = null;
+                    currentPdf = null;
+                    pdfViewerContainer.style.display = 'none';
+                    viewerToolbar.style.display = 'none';
+                    pdfViewerContainer.innerHTML = '';
+                    emptyViewer.style.display = 'flex';
+                }
+            }
+            renderDocumentList();
+        }
+
+        async function setActiveDocument(id) {
+            activeDocId = id;
+            renderDocumentList();
+            
+            const doc = documents.find(d => d.id === id);
+            if (doc) {
+                emptyViewer.style.display = 'none';
+                viewerToolbar.style.display = 'flex';
+                viewerDocTitle.textContent = doc.name;
+                pdfViewerContainer.style.display = 'flex';
+                pdfViewerContainer.innerHTML = '<div style="color: white; font-family: sans-serif; padding: 20px;">Generating pages...</div>';
+                
+                try {
+                    const arrayBuffer = await doc.file.arrayBuffer();
+                    currentPdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+                    
+                    const firstPage = await currentPdf.getPage(1);
+                    const unscaledViewport = firstPage.getViewport({ scale: 1.0 });
+                    const containerWidth = pdfViewerContainer.clientWidth - 50;
+                    
+                    currentScale = containerWidth / unscaledViewport.width;
+                    
+                    if (currentScale < 0.7) currentScale = 0.7;
+                    if (currentScale > 1.8) currentScale = 1.4;
+                    
+                    renderPdfPages();
+                } catch (error) {
+                    console.error("Error rendering PDF visually:", error);
+                    pdfViewerContainer.innerHTML = `<div style="color: #ff8888; font-family: sans-serif; padding: 20px;">Error loading document view: ${error.message}</div>`;
+                }
+            }
+        }
+
+        async function renderPdfPages() {
+            if (!currentPdf) return;
+            
+            pdfViewerContainer.innerHTML = '';
+            zoomPercent.textContent = Math.round(currentScale * 100) + '%';
+            
+            for (let i = 1; i <= currentPdf.numPages; i++) {
+                const page = await currentPdf.getPage(i);
+                
+                const pageWrapper = document.createElement('div');
+                pageWrapper.className = 'pdf-page-wrapper';
+                
+                const canvas = document.createElement('canvas');
+                const context = canvas.getContext('2d');
+                
+                const viewport = page.getViewport({ scale: currentScale });
+                canvas.height = viewport.height;
+                canvas.width = viewport.width;
+                
+                pageWrapper.appendChild(canvas);
+                pdfViewerContainer.appendChild(pageWrapper);
+                
+                const renderContext = {
+                    canvasContext: context,
+                    viewport: viewport
+                };
+                
+                await page.render(renderContext).promise;
+            }
+        }
+
+        // --- Viewer Toolbar Actions ---
+        function zoomIn() {
+            if (!currentPdf) return;
+            currentScale = Math.min(currentScale + 0.15, 3.0);
+            renderPdfPages();
+        }
+
+        function zoomOut() {
+            if (!currentPdf) return;
+            currentScale = Math.max(currentScale - 0.15, 0.4);
+            renderPdfPages();
+        }
+
+        async function fitWidth() {
+            if (!currentPdf) return;
+            try {
+                const firstPage = await currentPdf.getPage(1);
+                const unscaledViewport = firstPage.getViewport({ scale: 1.0 });
+                const containerWidth = pdfViewerContainer.clientWidth - 50;
+                currentScale = containerWidth / unscaledViewport.width;
+                renderPdfPages();
+            } catch (error) {
+                console.error("Error calculating fit-width scale:", error);
+            }
+        }
+
+        // --- Modal Control Utilities ---
+        function openOverlay(id) {
+            document.getElementById(id).style.display = 'flex';
+        }
+
+        function closeOverlay(id) {
+            document.getElementById(id).style.display = 'none';
+        }
+
+        // --- 💡 Interactive Mind Map Module ---
+        async function openMindMapModal() {
+            if (!apiKey) {
+                appendMessage('system', 'Please enter your Gemini API Key in the top-right corner to construct a Mind Map.');
+                return;
+            }
+            if (!activeDocId) {
+                appendMessage('system', 'Please select or upload a document first.');
+                return;
+            }
+
+            openOverlay('mindmap-modal');
+            const loader = document.getElementById('mindmap-loader');
+            loader.style.display = 'flex';
+
+            const activeDoc = documents.find(d => d.id === activeDocId);
+            document.getElementById('mindmap-title').textContent = `Mind Map: ${activeDoc.name}`;
+
+            try {
+                // Request structured Mind Map JSON layout from Gemini
+                const payload = {
+                    contents: [{
+                        role: "user",
+                        parts: [{
+                            text: `Extract a hierarchical breakdown structure of this research paper text to build a visual mind map. Focus on:
+1. Core objective / central problem
+2. Main Methodology / Architecture
+3. Key Experiments / Evaluation parameters
+4. Primary Results & Conclusions
+
+Return JSON containing ONLY the hierarchy structure inside a structured 'mindmap' object. Do NOT put markdown blocks around your response if choosing JSON response type. Ensure nodes are descriptive but concise.
+
+Text Context:
+${activeDoc.textContent.substring(0, 30000)}` // Safeguard contextual bounds
+                        }]
+                    }],
+                    generationConfig: {
+                        responseMimeType: "application/json",
+                        responseSchema: {
+                            type: "OBJECT",
+                            properties: {
+                                mindmap: {
+                                    type: "OBJECT",
+                                    properties: {
+                                        name: { type: "STRING", description: "Central topic (The research paper main contribution)" },
+                                        children: {
+                                            type: "ARRAY",
+                                            items: {
+                                                type: "OBJECT",
+                                                properties: {
+                                                    name: { type: "STRING", description: "First-level category (e.g., Methodology)" },
+                                                    children: {
+                                                        type: "ARRAY",
+                                                        items: {
+                                                            type: "OBJECT",
+                                                            properties: {
+                                                                name: { type: "STRING", description: "Detailed sub-point (e.g., Learning rate 1e-4)" }
+                                                            },
+                                                            required: ["name"]
+                                                        }
+                                                    }
+                                                },
+                                                required: ["name", "children"]
+                                            }
+                                        }
+                                    },
+                                    required: ["name", "children"]
+                                }
+                            },
+                            required: ["mindmap"]
+                        }
+                    }
+                };
+
+                const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+
+                if (!response.ok) {
+                    const errorObj = await response.json();
+                    throw new Error(errorObj.error?.message || "Failed request");
+                }
+
+                const resData = await response.json();
+                const jsonText = resData.candidates[0].content.parts[0].text;
+                mindmapData = JSON.parse(jsonText).mindmap;
+
+                // Process data to map local tree coordinates for Canvas Draw
+                buildInteractiveMindmapTree();
+                loader.style.display = 'none';
+
+            } catch (error) {
+                console.error(error);
+                loader.style.display = 'none';
+                alert("Error constructing Mind Map: " + error.message);
+                closeOverlay('mindmap-modal');
+            }
+        }
+
+        // Hierarchical Canvas Placement Algorithm
+        function buildInteractiveMindmapTree() {
+            if (!mindmapData) return;
+
+            // Flatten structure into layout coordinate nodes
+            const nodeWidth = 140;
+            const nodeHeight = 50;
+            const root = {
+                label: mindmapData.name,
+                x: mmCanvas.clientWidth / 2,
+                y: mmCanvas.clientHeight / 2,
+                level: 0,
+                collapsed: false,
+                children: []
+            };
+
+            const level1 = mindmapData.children || [];
+            const angleStep = (2 * Math.PI) / level1.length;
+            const radialDist = 200;
+
+            level1.forEach((cat, index) => {
+                const angle = index * angleStep;
+                const nodeX = root.x + radialDist * Math.cos(angle);
+                const nodeY = root.y + radialDist * Math.sin(angle);
+                
+                const c1 = {
+                    label: cat.name,
+                    x: nodeX,
+                    y: nodeY,
+                    level: 1,
+                    parent: root,
+                    collapsed: false,
+                    children: []
+                };
+
+                const level2 = cat.children || [];
+                const subDist = 120;
+                const subAngleRange = Math.PI / 2; // Spread sub nodes
+                const baseAngle = angle - subAngleRange / 2;
+                const subAngleStep = level2.length > 1 ? subAngleRange / (level2.length - 1) : 0;
+
+                level2.forEach((sub, subIndex) => {
+                    const subAngle = baseAngle + (subIndex * subAngleStep);
+                    const subX = nodeX + subDist * Math.cos(subAngle);
+                    const subY = nodeY + subDist * Math.sin(subAngle);
+
+                    c1.children.push({
+                        label: sub.name,
+                        x: subX,
+                        y: subY,
+                        level: 2,
+                        parent: c1,
+                        collapsed: false,
+                        children: []
+                    });
+                });
+
+                root.children.push(c1);
+            });
+
+            mindmapTree = root;
+            
+            // Reset transforms
+            mmZoom = 1.0;
+            mmPanX = 0;
+            mmPanY = 0;
+
+            resizeMindmapCanvas();
+            drawMindmap();
+        }
+
+        function resizeMindmapCanvas() {
+            mmCanvas.width = mmCanvas.parentElement.clientWidth;
+            mmCanvas.height = mmCanvas.parentElement.clientHeight;
+        }
+
+        function drawMindmap() {
+            if (!mindmapTree) return;
+
+            mmCtx.clearRect(0, 0, mmCanvas.width, mmCanvas.height);
+            mmCtx.save();
+            
+            // Apply zoom/pan scale transforms
+            mmCtx.translate(mmPanX, mmPanY);
+            mmCtx.scale(mmZoom, mmZoom);
+
+            // 1. Draw Connections First (Bezier Curves)
+            drawConnections(mindmapTree);
+
+            // 2. Draw Nodes Layer
+            drawNodes(mindmapTree);
+
+            mmCtx.restore();
+        }
+
+        function drawConnections(node) {
+            if (node.collapsed) return;
+            node.children.forEach(child => {
+                mmCtx.beginPath();
+                mmCtx.moveTo(node.x, node.y);
+                
+                // Draw smooth curve connection
+                const midX = (node.x + child.x) / 2;
+                mmCtx.bezierCurveTo(midX, node.y, midX, child.y, child.x, child.y);
+                
+                mmCtx.lineWidth = 2 / mmZoom;
+                mmCtx.strokeStyle = node.level === 0 ? 'var(--arxiv-red)' : '#888888';
+                mmCtx.stroke();
+
+                drawConnections(child);
+            });
+        }
+
+        function drawNodes(node) {
+            // Setup style attributes based on node depth level
+            let boxWidth = 160;
+            let boxHeight = 50;
+            let bgColor = '#ffffff';
+            let textColor = 'var(--text-main)';
+            let strokeColor = 'var(--border-color)';
+
+            if (node.level === 0) {
+                boxWidth = 200;
+                boxHeight = 60;
+                bgColor = 'var(--arxiv-red)';
+                textColor = '#ffffff';
+                strokeColor = 'var(--arxiv-red)';
+            } else if (node.level === 1) {
+                bgColor = '#fcedeb';
+                strokeColor = 'var(--arxiv-red)';
+            }
+
+            // Draw Node Box Outline
+            mmCtx.fillStyle = bgColor;
+            mmCtx.strokeStyle = strokeColor;
+            mmCtx.lineWidth = 2;
+            
+            // Rounded corners rectangle helper
+            const r = 6;
+            const x = node.x - boxWidth / 2;
+            const y = node.y - boxHeight / 2;
+
+            mmCtx.beginPath();
+            mmCtx.moveTo(x + r, y);
+            mmCtx.lineTo(x + boxWidth - r, y);
+            mmCtx.quadraticCurveTo(x + boxWidth, y, x + boxWidth, y + r);
+            mmCtx.lineTo(x + boxWidth, y + boxHeight - r);
+            mmCtx.quadraticCurveTo(x + boxWidth, y + boxHeight, x + boxWidth - r, y + boxHeight);
+            mmCtx.lineTo(x + r, y + boxHeight);
+            mmCtx.quadraticCurveTo(x, y + boxHeight, x, y + boxHeight - r);
+            mmCtx.lineTo(x, y + r);
+            mmCtx.quadraticCurveTo(x, y, x + r, y);
+            mmCtx.closePath();
+            mmCtx.fill();
+            mmCtx.stroke();
+
+            // Text Label Rendering (With Wrap Support)
+            mmCtx.fillStyle = textColor;
+            mmCtx.font = node.level === 0 ? "bold 13px sans-serif" : "11px sans-serif";
+            mmCtx.textAlign = 'center';
+            mmCtx.textBaseline = 'middle';
+
+            wrapText(mmCtx, node.label, node.x, node.y, boxWidth - 15, 14);
+
+            // Draw Expand/Collapse state indicators if node has children
+            if (node.children.length > 0) {
+                mmCtx.beginPath();
+                mmCtx.arc(node.x + boxWidth/2, node.y, 7, 0, 2*Math.PI);
+                mmCtx.fillStyle = '#ffffff';
+                mmCtx.fill();
+                mmCtx.strokeStyle = 'var(--arxiv-red)';
+                mmCtx.stroke();
+
+                mmCtx.fillStyle = 'var(--arxiv-red)';
+                mmCtx.font = "bold 10px sans-serif";
+                mmCtx.fillText(node.collapsed ? "+" : "-", node.x + boxWidth/2, node.y);
+            }
+
+            // Render children nodes recursively
+            if (!node.collapsed) {
+                node.children.forEach(child => drawNodes(child));
+            }
+        }
+
+        function wrapText(context, text, x, y, maxWidth, lineHeight) {
+            const words = text.split(' ');
+            let line = '';
+            let lines = [];
+
+            for (let n = 0; n < words.length; n++) {
+                let testLine = line + words[n] + ' ';
+                let metrics = context.measureText(testLine);
+                let testWidth = metrics.width;
+                if (testWidth > maxWidth && n > 0) {
+                    lines.push(line);
+                    line = words[n] + ' ';
+                } else {
+                    line = testLine;
+                }
+            }
+            lines.push(line);
+
+            // Align vertically inside coordinate node box
+            const totalHeight = lines.length * lineHeight;
+            let startY = y - totalHeight/2 + lineHeight/2;
+
+            for (let i = 0; i < lines.length; i++) {
+                context.fillText(lines[i].trim(), x, startY);
+                startY += lineHeight;
+            }
+        }
+
+        // --- Mind Map Interaction Listeners (Dragging, Panning, Zooming) ---
+        function getNodeAtCoords(node, clientX, clientY) {
+            // Project screen coordinates back to canvas scale coordinates
+            const canvasX = (clientX - mmPanX) / mmZoom;
+            const canvasY = (clientY - mmPanY) / mmZoom;
+
+            let boxWidth = node.level === 0 ? 200 : 160;
+            let boxHeight = node.level === 0 ? 60 : 50;
+
+            if (Math.abs(canvasX - node.x) < boxWidth / 2 && Math.abs(canvasY - node.y) < boxHeight / 2) {
+                return node;
+            }
+
+            if (!node.collapsed) {
+                for (let child of node.children) {
+                    const match = getNodeAtCoords(child, clientX, clientY);
+                    if (match) return match;
+                }
+            }
+            return null;
+        }
+
+        mmCanvas.addEventListener('mousedown', (e) => {
+            const rect = mmCanvas.getBoundingClientRect();
+            const clickX = e.clientX - rect.left;
+            const clickY = e.clientY - rect.top;
+
+            const clickedNode = getNodeAtCoords(mindmapTree, clickX, clickY);
+
+            if (clickedNode) {
+                // If clicked close to the edge toggle circle
+                let boxWidth = clickedNode.level === 0 ? 200 : 160;
+                const canvasX = (clickX - mmPanX) / mmZoom;
+                
+                if (clickedNode.children.length > 0 && Math.abs(canvasX - (clickedNode.x + boxWidth/2)) < 15) {
+                    clickedNode.collapsed = !clickedNode.collapsed;
+                    drawMindmap();
+                } else {
+                    mmDragNode = clickedNode;
+                }
+            } else {
+                mmIsPanning = true;
+                mmLastMouseX = clickX;
+                mmLastMouseY = clickY;
+            }
+        });
+
+        mmCanvas.addEventListener('mousemove', (e) => {
+            const rect = mmCanvas.getBoundingClientRect();
+            const mouseX = e.clientX - rect.left;
+            const mouseY = e.clientY - rect.top;
+
+            if (mmDragNode) {
+                mmDragNode.x = (mouseX - mmPanX) / mmZoom;
+                mmDragNode.y = (mouseY - mmPanY) / mmZoom;
+                drawMindmap();
+            } else if (mmIsPanning) {
+                mmPanX += mouseX - mmLastMouseX;
+                mmPanY += mouseY - mmLastMouseY;
+                mmLastMouseX = mouseX;
+                mmLastMouseY = mouseY;
+                drawMindmap();
+            }
+        });
+
+        window.addEventListener('mouseup', () => {
+            mmDragNode = null;
+            mmIsPanning = false;
+        });
+
+        mmCanvas.addEventListener('wheel', (e) => {
+            e.preventDefault();
+            const rect = mmCanvas.getBoundingClientRect();
+            const mouseX = e.clientX - rect.left;
+            const mouseY = e.clientY - rect.top;
+
+            // Zoom around current cursor focal coordinate
+            const beforeZoomX = (mouseX - mmPanX) / mmZoom;
+            const beforeZoomY = (mouseY - mmPanY) / mmZoom;
+
+            if (e.deltaY < 0) {
+                mmZoom = Math.min(mmZoom * 1.1, 3.0);
+            } else {
+                mmZoom = Math.max(mmZoom / 1.1, 0.3);
+            }
+
+            mmPanX = mouseX - beforeZoomX * mmZoom;
+            mmPanY = mouseY - beforeZoomY * mmZoom;
+            drawMindmap();
+        });
+
+        // Handle dynamically resizing elements
+        window.addEventListener('resize', () => {
+            if (document.getElementById('mindmap-modal').style.display === 'flex') {
+                resizeMindmapCanvas();
+                drawMindmap();
+            }
+        });
+
+
+        // --- 📋 Slide Presentation Generator ---
+        async function openPresentationModal() {
+            if (!apiKey) {
+                appendMessage('system', 'Please enter your Gemini API Key in the top-right corner to generate a Slide Presentation.');
+                return;
+            }
+            if (!activeDocId) {
+                appendMessage('system', 'Please select or upload a document first.');
+                return;
+            }
+
+            openOverlay('presentation-modal');
+            const loader = document.getElementById('presentation-loader');
+            const slideCard = document.getElementById('slide-card-element');
+            loader.style.display = 'flex';
+            slideCard.style.display = 'none';
+
+            const activeDoc = documents.find(d => d.id === activeDocId);
+            document.getElementById('presentation-title').textContent = `Slide Deck Summary: ${activeDoc.name}`;
+
+            try {
+                const payload = {
+                    contents: [{
+                        role: "user",
+                        parts: [{
+                            text: `Analyze this research paper and create a cohesive summary structured as an academic slideshow deck with 5 key slides. For each slide, define a title and 3-5 key bullet points. Organize the slides as:
+1. Executive Introduction & Abstract Focus
+2. Main Scientific/Technical Methodology
+3. Experiments and Key Evaluation metrics
+4. Primary Empirical Results & Quantitative findings
+5. Summary, Contributions & Future Work
+
+Return JSON containing ONLY a structured array under 'slides'. Do NOT put markdown blocks around your response if choosing JSON response type. Ensure each slide has a title and a simple bullet list of strings.
+
+Paper Context:
+${activeDoc.textContent.substring(0, 30000)}`
+                        }]
+                    }],
+                    generationConfig: {
+                        responseMimeType: "application/json",
+                        responseSchema: {
+                            type: "OBJECT",
+                            properties: {
+                                slides: {
+                                    type: "ARRAY",
+                                    items: {
+                                        type: "OBJECT",
+                                        properties: {
+                                            title: { type: "STRING" },
+                                            bullets: {
+                                                type: "ARRAY",
+                                                items: { type: "STRING" }
+                                            }
+                                        },
+                                        required: ["title", "bullets"]
+                                    }
+                                }
+                            },
+                            required: ["slides"]
+                        }
+                    }
+                };
+
+                const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+
+                if (!response.ok) {
+                    const errorObj = await response.json();
+                    throw new Error(errorObj.error?.message || "Failed request");
+                }
+
+                const resData = await response.json();
+                const jsonText = resData.candidates[0].content.parts[0].text;
+                presentationSlides = JSON.parse(jsonText).slides;
+
+                currentSlideIndex = 0;
+                renderActiveSlide();
+
+                loader.style.display = 'none';
+                slideCard.style.display = 'flex';
+
+            } catch (error) {
+                console.error(error);
+                loader.style.display = 'none';
+                alert("Error constructing Slide Deck: " + error.message);
+                closeOverlay('presentation-modal');
+            }
+        }
+
+        function renderActiveSlide() {
+            if (!presentationSlides.length) return;
+
+            const slide = presentationSlides[currentSlideIndex];
+            
+            document.getElementById('current-slide-header').textContent = slide.title;
+            
+            const contentEl = document.getElementById('current-slide-content');
+            contentEl.innerHTML = '';
+            
+            const ul = document.createElement('ul');
+            slide.bullets.forEach(point => {
+                const li = document.createElement('li');
+                li.textContent = point;
+                ul.appendChild(li);
+            });
+            contentEl.appendChild(ul);
+
+            // Update slide counts & states
+            document.getElementById('slide-number').textContent = `Slide ${currentSlideIndex + 1} of ${presentationSlides.length}`;
+            document.getElementById('prev-slide-btn').disabled = currentSlideIndex === 0;
+            document.getElementById('next-slide-btn').disabled = currentSlideIndex === presentationSlides.length - 1;
+        }
+
+        function nextSlide() {
+            if (currentSlideIndex < presentationSlides.length - 1) {
+                currentSlideIndex++;
+                renderActiveSlide();
+            }
+        }
+
+        function prevSlide() {
+            if (currentSlideIndex > 0) {
+                currentSlideIndex--;
+                renderActiveSlide();
+            }
+        }
+
+        // Add keyboard key navigation listener for presentation modal
+        window.addEventListener('keydown', (e) => {
+            const presModal = document.getElementById('presentation-modal');
+            if (presModal.style.display === 'flex') {
+                if (e.key === 'ArrowRight') {
+                    nextSlide();
+                } else if (e.key === 'ArrowLeft') {
+                    prevSlide();
+                } else if (e.key === 'Escape') {
+                    closeOverlay('presentation-modal');
+                }
+            }
+        });
+
+
+        // --- Chat Logic ---
+        function clearChat() {
+            chatHistory = [];
+            chatHistoryEl.innerHTML = '<div class="message system">Chat cleared. Context maintained from uploaded documents.</div>';
+        }
+
+        function appendMessage(role, text) {
+            const div = document.createElement('div');
+            div.className = `message ${role}`;
+            
+            if (role === 'bot') {
+                let formattedText = text
+                    .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
+                    .replace(/\*(.*?)\*/g, '<em>$1</em>')
+                    .replace(/`(.*?)`/g, '<code>$1</code>')
+                    .replace(/\n/g, '<br>');
+                div.innerHTML = formattedText;
+            } else {
+                div.textContent = text;
+            }
+
+            chatHistoryEl.appendChild(div);
+            chatHistoryEl.scrollTop = chatHistoryEl.scrollHeight;
+        }
+
+        async function handleSend() {
+            const text = chatInput.value.trim();
+            if (!text) return;
+
+            if (!apiKey) {
+                appendMessage('system', 'Please enter your Gemini API Key in the top right to start chatting.');
+                return;
+            }
+
+            appendMessage('user', text);
+            chatInput.value = '';
+            sendBtn.disabled = true;
+            chatInput.disabled = true;
+
+            const loadingId = 'loading-' + Date.now();
+            const loadingMsg = document.createElement('div');
+            loadingMsg.className = 'message system';
+            loadingMsg.id = loadingId;
+            loadingMsg.textContent = 'Analyzing papers...';
+            chatHistoryEl.appendChild(loadingMsg);
+            chatHistoryEl.scrollTop = chatHistoryEl.scrollHeight;
+
+            try {
+                let contextString = "";
+                if (documents.length === 0) {
+                    contextString = "No documents uploaded yet.";
+                } else {
+                    documents.forEach(doc => {
+                        contextString += `\n\n=================================\n`;
+                        contextString += `Document Name: ${doc.name}\n`;
+                        contextString += `=================================\n`;
+                        contextString += doc.textContent; 
+                    });
+                }
+
+                chatHistory.push({
+                    role: "user",
+                    parts: [{ text: text }]
+                });
+
+                const systemPromptText = `You are arXiv LLM, an intelligent, agentic academic research assistant.
+You have access to the user's uploaded documents (context provided below), but you are also highly capable of answering general knowledge, history, mathematics, coding, and general science queries.
+
+Please follow these strict behavioral protocols:
+1. ROUTING: Identify the nature of the user's prompt. Is it a general knowledge question (unrelated to the uploaded papers), or is it about the documents?
+2. GENERAL KNOWLEDGE QUESTIONS (e.g., "who is the first prime minister of India", "solve x^2 - 4 = 0", "explain quantum computing"):
+   - Answer directly, comprehensively, and gracefully using your broad pre-trained general knowledge base.
+   - Do NOT say "This is not mentioned in the uploaded documents" or complain about lack of context. Be helpful and answer directly.
+3. DOCUMENT-SPECIFIC QUESTIONS (e.g., "what is the accuracy on ImageNet in this paper", "explain their methodology"):
+   - Answer the question grounded strictly in the provided document texts below.
+   - You MUST explicitly cite the sources you used. Cite the exact document name and page number where you found the information (e.g., "[paper_name.pdf, Page X]"). Use the '--- Page X ---' markers in the text to identify the pages.
+   - If the uploaded document context does not contain enough information to answer a document-specific question, state clearly what is missing, then offer general external academic knowledge on the concept to be helpful (making sure to clearly state what is your general knowledge vs what is in the paper).
+
+Uploaded Documents Context:
+${contextString}`;
+
+                const payload = {
+                    systemInstruction: {
+                        parts: [{ 
+                            text: systemPromptText
+                        }]
+                    },
+                    contents: chatHistory,
+                    generationConfig: {
+                        temperature: 0.25,
+                    }
+                };
+
+                const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+
+                if (!response.ok) {
+                    const errData = await response.json();
+                    throw new Error(errData.error?.message || "API Error");
+                }
+
+                const data = await response.json();
+                const botReply = data.candidates[0].content.parts[0].text;
+
+                chatHistory.push({
+                    role: "model",
+                    parts: [{ text: botReply }]
+                });
+
+                document.getElementById(loadingId).remove();
+                appendMessage('bot', botReply);
+
+            } catch (error) {
+                console.error(error);
+                document.getElementById(loadingId).remove();
+                appendMessage('system', `Error: ${error.message}. Please check your API key and try again.`);
+                chatHistory.pop(); 
+            } finally {
+                sendBtn.disabled = false;
+                chatInput.disabled = false;
+                chatInput.focus();
+            }
+        }
+
+        sendBtn.addEventListener('click', handleSend);
+        chatInput.addEventListener('keypress', (e) => {
+            if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                handleSend();
+            }
+        });
+
+    </script>
+</body>
+</html>
